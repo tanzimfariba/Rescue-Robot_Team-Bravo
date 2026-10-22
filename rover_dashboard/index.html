@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rover Dashboard</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+
+  <body data-mode="teleop" data-estop="off">
+    <div class="container">
+      <header class="top-bar">
+        <div class="brand">
+          <span class="logo"><img src="rover-logo.svg" alt="" /></span>
+          <div>
+            <h1>Rover Dashboard</h1>
+            <p class="subtitle">Operator station</p>
+          </div>
+        </div>
+
+        <div class="seg" role="group" aria-label="Control mode">
+          <button type="button" data-choose="teleop" aria-pressed="false">Teleoperation</button>
+          <button type="button" data-choose="auto" aria-pressed="false">Autonomous</button>
+        </div>
+
+        <form id="connectForm" class="connect" autocomplete="off">
+          <input id="roverHost" value="rover.local" placeholder="Rover address" aria-label="Rover address" spellcheck="false" />
+          <input id="camHost" placeholder="Camera address (optional)" aria-label="Camera address" spellcheck="false" />
+          <button type="submit" class="small">Connect</button>
+        </form>
+
+        <div class="status">
+          <span class="status-dot offline" id="statusDot"></span>
+          <div class="status-text">
+            <span id="statusLabel">Disconnected</span>
+            <span id="clock">--:--:--</span>
+          </div>
+        </div>
+      </header>
+
+      <div id="banner" class="banner" hidden></div>
+
+      <div class="dashboard">
+        <aside class="column info">
+          <div class="card">
+            <div class="card-top">
+              <img src="battery.svg" alt="" class="icon" />
+              <span>Rover status</span>
+            </div>
+            <div class="status-body">
+              <div class="gauge-row">
+                <svg class="gauge" viewBox="0 0 120 120">
+                  <circle class="gauge-track" cx="60" cy="60" r="52"></circle>
+                  <circle class="gauge-fill" id="battGaugeFill" cx="60" cy="60" r="52"></circle>
+                </svg>
+                <div class="gauge-label">
+                  <h2 class="big-figure"><span id="battValue">--</span><small>%</small></h2>
+                </div>
+              </div>
+              <dl class="facts">
+                <div><dt>Mode</dt><dd id="modeValue">--</dd></div>
+                <div><dt>Last mode change</dt><dd id="modeChanged">--</dd></div>
+              </dl>
+            </div>
+          </div>
+
+          <div class="card sensors-card">
+            <div class="card-top"><span>Sensors</span></div>
+            <ul class="sensor-list">
+              <li><img src="audio.svg" alt="" class="icon" /><div><span class="name">Audio status</span><span class="time" id="audioTime">--</span></div><span class="value" id="audioValue">--</span></li>
+              <li><img src="qr.svg" alt="" class="icon" /><div><span class="name">QR decoded text</span><span class="time" id="qrTime">--</span></div><span class="value" id="qrValue">--</span></li>
+              <li><img src="ping.svg" alt="" class="icon" /><div><span class="name">Ping result</span><span class="time" id="pingTime">--</span></div><span class="value" id="pingValue">--</span></li>
+              <li><img src="sonar.svg" alt="" class="icon" /><div><span class="name">Sonar distance</span><span class="time" id="sonarTime">--</span></div><span class="value" id="sonarValue">--</span></li>
+              <li><img src="shape.svg" alt="" class="icon" /><div><span class="name">Colour and shape</span><span class="time" id="shapeTime">--</span></div><span class="value" id="shapeValue">--</span></li>
+              <li><img src="motion.svg" alt="" class="icon" /><div><span class="name">Motion tracking</span><span class="time" id="motionTime">--</span></div><span class="value" id="motionValue">--</span></li>
+            </ul>
+          </div>
+        </aside>
+
+        <div class="card feed-card">
+          <div class="card-top">
+            <img src="camera.svg" alt="" class="icon" />
+            <span>Camera</span>
+          </div>
+          <div class="cam-feed">
+            <img id="camImage" alt="Live rover camera" />
+            <p id="camPlaceholder" class="cam-placeholder">No video signal</p>
+            <span id="camMode" class="chip top">--</span>
+            <span id="camFps" class="chip">-- fps</span>
+          </div>
+        </div>
+
+        <aside class="column controls">
+          <div class="card">
+            <div class="card-top"><span>Emergency stop</span></div>
+            <button id="estopBtn" class="estop-btn" type="button">E-stop</button>
+            <p class="estop-state" id="estopState">Released</p>
+            <button id="resetBtn" type="button" hidden>Release E-stop</button>
+          </div>
+
+          <div class="card drive-card">
+            <div class="card-top"><span>Drive</span></div>
+            <div class="drive-body">
+              <div class="pad">
+                <button type="button" class="fwd" data-act="fwd">Forward</button>
+                <button type="button" class="left" data-act="left">Left</button>
+                <button type="button" class="right" data-act="right">Right</button>
+                <button type="button" class="rev" data-act="rev">Reverse</button>
+              </div>
+              <div class="flippers">
+                <div class="flipper-row"><span>Front flipper</span>
+                  <div class="pair">
+                    <button type="button" data-act="fup">Raise</button>
+                    <button type="button" data-act="fdown">Lower</button>
+                  </div>
+                </div>
+                <div class="flipper-row"><span>Rear flipper</span>
+                  <div class="pair">
+                    <button type="button" data-act="rup">Raise</button>
+                    <button type="button" data-act="rdown">Lower</button>
+                  </div>
+                </div>
+              </div>
+              <label class="speed">Speed
+                <input id="speedInput" type="range" min="20" max="100" value="60" />
+                <output id="speedValue">60%</output>
+              </label>
+              <p class="hint">Keys: W A S D to drive, R and F for the front flipper, T and G for the rear flipper.</p>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <p class="message" id="message" role="status"></p>
+    <script src="script.js"></script>
+  </body>
+</html>
