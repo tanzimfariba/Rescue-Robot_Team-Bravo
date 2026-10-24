@@ -423,3 +423,25 @@ body[data-estop="on"] .estop-state { color: #ff9a92; }
     .controls { order: -1; }
     .sensor-list li { padding: 10px 0; }
 }
+
+/* Two-way audio buttons on the camera view */
+.audio-controls { position: absolute; right: 22px; bottom: 22px; z-index: 2; display: flex; gap: 8px; }
+
+.audio-controls button {
+    height: 34px;
+    min-height: 0;
+    padding: 0 14px;
+    font-size: 0.9em;
+    background: rgba(8, 8, 10, 0.8);
+    border-radius: 20px;
+    touch-action: none;
+    user-select: none;
+}
+
+.audio-controls button.active,
+.audio-controls button[aria-pressed="true"] {
+    color: #1b0d03;
+    font-weight: 600;
+    background: var(--orange);
+    border-color: transparent;
+}

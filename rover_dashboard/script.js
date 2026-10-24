@@ -179,6 +179,8 @@ function updateScreen() {
     } else {
         banner.hidden = true;
     }
+
+    updateAudioButtons();
 }
 
 function applyStatus(data) {
@@ -331,6 +333,130 @@ document.getElementById("resetBtn").addEventListener("click", () => {
         .then(() => applyStatus({ estop: false }))
         .catch((error) => showMessage("Release failed: " + error.message));
 });
+
+// <---- Two-way audio (/audio socket) ---->
+// Audio travels as raw 16-bit mono samples at 16000 per second, in both directions.
+const AUDIO_RATE = 16000;
+let audioSocket = null;
+let audioContext = null;
+let listening = false;
+let talking = false;
+let micStream = null;
+let micSource = null;
+let micNode = null;
+let playTime = 0;
+
+function openAudioSocket() {
+    if (audioSocket && audioSocket.readyState <= 1) return;
+    audioSocket = new WebSocket("ws://" + roverHost + "/audio");
+    audioSocket.binaryType = "arraybuffer";
+    audioSocket.onmessage = (event) => { if (listening) playChunk(event.data); };
+    audioSocket.onclose = () => { audioSocket = null; };
+}
+
+function closeAudioIfIdle() {
+    if (!listening && !talking && audioSocket) audioSocket.close();
+}
+
+// Rover to operator: play each chunk straight after the previous one
+function playChunk(buffer) {
+    const pcm = new Int16Array(buffer);
+    const samples = new Float32Array(pcm.length);
+    for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
+    const chunk = audioContext.createBuffer(1, samples.length, AUDIO_RATE);
+    chunk.copyToChannel(samples, 0);
+    const source = audioContext.createBufferSource();
+    source.buffer = chunk;
+    source.connect(audioContext.destination);
+    playTime = Math.max(playTime, audioContext.currentTime + 0.1);
+    source.start(playTime);
+    playTime += chunk.duration;
+}
+
+function setListening(on) {
+    listening = on;
+    document.getElementById("listenBtn").setAttribute("aria-pressed", String(on));
+    if (on) {
+        audioContext = audioContext || new AudioContext();
+        audioContext.resume();
+        playTime = 0;
+        openAudioSocket();
+    } else {
+        closeAudioIfIdle();
+    }
+}
+
+// Operator to rover: push to talk
+async function startTalking() {
+    if (talking || !state.connected || state.mode !== "teleop") return;
+    talking = true;
+    document.getElementById("talkBtn").classList.add("active");
+    try {
+        audioContext = audioContext || new AudioContext();
+        await audioContext.resume();
+        micStream = micStream || await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true }
+        });
+    } catch (error) {
+        showMessage("Microphone unavailable: " + error.message);
+        stopTalking();
+        return;
+    }
+    if (!talking) return;   // the button was released while the browser asked for permission
+
+    openAudioSocket();
+    const ratio = audioContext.sampleRate / AUDIO_RATE;
+    micSource = audioContext.createMediaStreamSource(micStream);
+    micNode = audioContext.createScriptProcessor(2048, 1, 1);
+    micNode.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        const out = new Int16Array(Math.floor(input.length / ratio));
+        for (let i = 0; i < out.length; i++) {
+            let sum = 0, count = 0;
+            for (let j = Math.floor(i * ratio); j < Math.floor((i + 1) * ratio) && j < input.length; j++) {
+                sum += input[j];
+                count++;
+            }
+            out[i] = Math.max(-1, Math.min(1, sum / count)) * 32767;
+        }
+        if (audioSocket && audioSocket.readyState === 1) audioSocket.send(out.buffer);
+    };
+    micSource.connect(micNode);
+    micNode.connect(audioContext.destination);   // needed for the processor to run; it outputs silence
+}
+
+function stopTalking() {
+    talking = false;
+    document.getElementById("talkBtn").classList.remove("active");
+    if (micNode) { micNode.disconnect(); micNode.onaudioprocess = null; micNode = null; }
+    if (micSource) { micSource.disconnect(); micSource = null; }
+    closeAudioIfIdle();
+}
+
+// Audio is for teleoperation only, so the buttons are locked in autonomous mode
+function updateAudioButtons() {
+    const ok = state.connected && state.mode === "teleop";
+    document.getElementById("talkBtn").disabled = !ok;
+    document.getElementById("listenBtn").disabled = !ok;
+    if (!ok) {
+        stopTalking();
+        setListening(false);
+    }
+}
+
+const talkBtn = document.getElementById("talkBtn");
+talkBtn.addEventListener("pointerdown", (event) => { event.preventDefault(); startTalking(); });
+["pointerup", "pointerleave", "pointercancel"].forEach((type) => talkBtn.addEventListener(type, stopTalking));
+document.getElementById("listenBtn").addEventListener("click", () => setListening(!listening));
+
+// Hold V to talk
+document.addEventListener("keydown", (event) => {
+    if (event.key.toLowerCase() === "v" && !event.repeat && event.target.tagName !== "INPUT") startTalking();
+});
+document.addEventListener("keyup", (event) => {
+    if (event.key.toLowerCase() === "v") stopTalking();
+});
+window.addEventListener("blur", stopTalking);
 
 // <---- Connect form and camera ---->
 function connect() {
