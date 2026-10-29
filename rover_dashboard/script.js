@@ -3,8 +3,7 @@ const MODES = { teleop: "Teleoperation", auto: "Autonomous" };
 const SENSORS = ["audio", "qr", "ping", "sonar", "shape", "motion"];
 const KEYS = {
     w: "fwd", ArrowUp: "fwd", s: "rev", ArrowDown: "rev",
-    a: "left", ArrowLeft: "left", d: "right", ArrowRight: "right",
-    r: "fup", f: "fdown", t: "rup", g: "rdown"
+    a: "left", ArrowLeft: "left", d: "right", ArrowRight: "right"
 };
 
 // Length of the battery ring (2 x pi x radius 52)
@@ -179,8 +178,6 @@ function updateScreen() {
     } else {
         banner.hidden = true;
     }
-
-    updateAudioButtons();
 }
 
 function applyStatus(data) {
@@ -221,8 +218,9 @@ function buildCommand() {
     return {
         linear: (on("fwd") - on("rev")) * speed,
         angular: (on("right") - on("left")) * speed,
-        flipper_front: on("fup") - on("fdown"),
-        flipper_rear: on("rup") - on("rdown")
+        // No flipper controls on this dashboard; the rover still expects the fields
+        flipper_front: 0,
+        flipper_rear: 0
     };
 }
 
@@ -298,9 +296,15 @@ document.addEventListener("keyup", (event) => {
 
 window.addEventListener("blur", releaseAll);
 
-document.getElementById("speedInput").addEventListener("input", () => {
-    setText("speedValue", document.getElementById("speedInput").value + "%");
-});
+function updateSpeed() {
+    const input = document.getElementById("speedInput");
+    setText("speedValue", input.value + "%");
+    // Used by the light theme to colour the filled part of the slider
+    input.style.setProperty("--fill", ((input.value - input.min) / (input.max - input.min)) * 100 + "%");
+}
+
+document.getElementById("speedInput").addEventListener("input", updateSpeed);
+updateSpeed();
 
 document.querySelectorAll("[data-choose]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -334,130 +338,6 @@ document.getElementById("resetBtn").addEventListener("click", () => {
         .catch((error) => showMessage("Release failed: " + error.message));
 });
 
-// <---- Two-way audio (/audio socket) ---->
-// Audio travels as raw 16-bit mono samples at 16000 per second, in both directions.
-const AUDIO_RATE = 16000;
-let audioSocket = null;
-let audioContext = null;
-let listening = false;
-let talking = false;
-let micStream = null;
-let micSource = null;
-let micNode = null;
-let playTime = 0;
-
-function openAudioSocket() {
-    if (audioSocket && audioSocket.readyState <= 1) return;
-    audioSocket = new WebSocket("ws://" + roverHost + "/audio");
-    audioSocket.binaryType = "arraybuffer";
-    audioSocket.onmessage = (event) => { if (listening) playChunk(event.data); };
-    audioSocket.onclose = () => { audioSocket = null; };
-}
-
-function closeAudioIfIdle() {
-    if (!listening && !talking && audioSocket) audioSocket.close();
-}
-
-// Rover to operator: play each chunk straight after the previous one
-function playChunk(buffer) {
-    const pcm = new Int16Array(buffer);
-    const samples = new Float32Array(pcm.length);
-    for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
-    const chunk = audioContext.createBuffer(1, samples.length, AUDIO_RATE);
-    chunk.copyToChannel(samples, 0);
-    const source = audioContext.createBufferSource();
-    source.buffer = chunk;
-    source.connect(audioContext.destination);
-    playTime = Math.max(playTime, audioContext.currentTime + 0.1);
-    source.start(playTime);
-    playTime += chunk.duration;
-}
-
-function setListening(on) {
-    listening = on;
-    document.getElementById("listenBtn").setAttribute("aria-pressed", String(on));
-    if (on) {
-        audioContext = audioContext || new AudioContext();
-        audioContext.resume();
-        playTime = 0;
-        openAudioSocket();
-    } else {
-        closeAudioIfIdle();
-    }
-}
-
-// Operator to rover: push to talk
-async function startTalking() {
-    if (talking || !state.connected || state.mode !== "teleop") return;
-    talking = true;
-    document.getElementById("talkBtn").classList.add("active");
-    try {
-        audioContext = audioContext || new AudioContext();
-        await audioContext.resume();
-        micStream = micStream || await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true }
-        });
-    } catch (error) {
-        showMessage("Microphone unavailable: " + error.message);
-        stopTalking();
-        return;
-    }
-    if (!talking) return;   // the button was released while the browser asked for permission
-
-    openAudioSocket();
-    const ratio = audioContext.sampleRate / AUDIO_RATE;
-    micSource = audioContext.createMediaStreamSource(micStream);
-    micNode = audioContext.createScriptProcessor(2048, 1, 1);
-    micNode.onaudioprocess = (event) => {
-        const input = event.inputBuffer.getChannelData(0);
-        const out = new Int16Array(Math.floor(input.length / ratio));
-        for (let i = 0; i < out.length; i++) {
-            let sum = 0, count = 0;
-            for (let j = Math.floor(i * ratio); j < Math.floor((i + 1) * ratio) && j < input.length; j++) {
-                sum += input[j];
-                count++;
-            }
-            out[i] = Math.max(-1, Math.min(1, sum / count)) * 32767;
-        }
-        if (audioSocket && audioSocket.readyState === 1) audioSocket.send(out.buffer);
-    };
-    micSource.connect(micNode);
-    micNode.connect(audioContext.destination);   // needed for the processor to run; it outputs silence
-}
-
-function stopTalking() {
-    talking = false;
-    document.getElementById("talkBtn").classList.remove("active");
-    if (micNode) { micNode.disconnect(); micNode.onaudioprocess = null; micNode = null; }
-    if (micSource) { micSource.disconnect(); micSource = null; }
-    closeAudioIfIdle();
-}
-
-// Audio is for teleoperation only, so the buttons are locked in autonomous mode
-function updateAudioButtons() {
-    const ok = state.connected && state.mode === "teleop";
-    document.getElementById("talkBtn").disabled = !ok;
-    document.getElementById("listenBtn").disabled = !ok;
-    if (!ok) {
-        stopTalking();
-        setListening(false);
-    }
-}
-
-const talkBtn = document.getElementById("talkBtn");
-talkBtn.addEventListener("pointerdown", (event) => { event.preventDefault(); startTalking(); });
-["pointerup", "pointerleave", "pointercancel"].forEach((type) => talkBtn.addEventListener(type, stopTalking));
-document.getElementById("listenBtn").addEventListener("click", () => setListening(!listening));
-
-// Hold V to talk
-document.addEventListener("keydown", (event) => {
-    if (event.key.toLowerCase() === "v" && !event.repeat && event.target.tagName !== "INPUT") startTalking();
-});
-document.addEventListener("keyup", (event) => {
-    if (event.key.toLowerCase() === "v") stopTalking();
-});
-window.addEventListener("blur", stopTalking);
-
 // <---- Connect form and camera ---->
 function connect() {
     const rover = cleanHost(document.getElementById("roverHost").value);
@@ -479,6 +359,73 @@ document.getElementById("connectForm").addEventListener("submit", (event) => {
     event.preventDefault();
     connect();
 });
+
+// <---- Theme (dark is the default) ---->
+const themeToggle = document.getElementById("themeToggle");
+
+function currentTheme() {
+    return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+function paintTheme(theme) {
+    if (theme === "light") document.documentElement.dataset.theme = "light";
+    else delete document.documentElement.dataset.theme;
+    themeToggle.setAttribute("aria-label", theme === "light" ? "Switch to dark theme" : "Switch to light theme");
+}
+
+// The new theme grows out of the toggle as a circle, like the reference clip
+function switchTheme() {
+    const next = currentTheme() === "light" ? "dark" : "light";
+
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!document.startViewTransition || reduced) {
+        paintTheme(next);
+        return;
+    }
+
+    const box = themeToggle.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+
+    // Dark is the base. The light theme is the circle: it grows out of the toggle,
+    // and on the way back it shrinks into the toggle to uncover dark.
+    const toLight = next === "light";
+    const root = document.documentElement;
+    const from = "circle(0px at " + x + "px " + y + "px)";
+    const full = "circle(" + radius + "px at " + x + "px " + y + "px)";
+    root.style.setProperty("--vt-x", x + "px");
+    root.style.setProperty("--vt-y", y + "px");
+    root.dataset.vt = toLight ? "grow" : "shrink";
+
+    // The icon spins a full turn while the circle moves
+    themeToggle.querySelector("svg").animate(
+        { transform: ["rotate(0deg)", "rotate(360deg)"] },
+        { duration: 650, easing: "cubic-bezier(0.65, 0, 0.35, 1)" }
+    );
+
+    const transition = document.startViewTransition(() => paintTheme(next));
+    let circle = null;
+    transition.ready.then(() => {
+        circle = root.animate(
+            { clipPath: toLight ? [from, full] : [full, from] },
+            {
+                duration: 650,
+                easing: "cubic-bezier(0.65, 0, 0.35, 1)",
+                fill: "forwards",
+                pseudoElement: toLight ? "::view-transition-new(root)" : "::view-transition-old(root)"
+            }
+        );
+    }).catch(() => {});
+    // Remove the circle animation afterwards so it can never leak into the next switch
+    transition.finished.finally(() => {
+        if (circle) circle.cancel();
+        delete root.dataset.vt;
+    });
+}
+
+themeToggle.addEventListener("click", switchTheme);
+paintTheme(currentTheme());
 
 // <---- Start ---->
 setInterval(updateClock, 1000);

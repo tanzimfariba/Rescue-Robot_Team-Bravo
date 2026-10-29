@@ -17,6 +17,7 @@
     --btn: clamp(34px, 5.6vh, 46px);
     --head: clamp(34px, 5vh, 38px);
     --gap: clamp(10px, 1.6vh, 16px);
+    --pad-btn: clamp(42px, 7vh, 58px);
 }
 
 html, body { height: 100%; }
@@ -57,7 +58,7 @@ body {
 /* Header: plain row, no panel */
 .top-bar {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 20px;
     padding: 2px 2px 0;
@@ -247,33 +248,24 @@ body[data-estop="on"] .estop-state { color: #ff9a92; }
     flex: 1;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     gap: var(--gap);
 }
 
 .pad {
+    margin-block: auto;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    grid-template-rows: repeat(3, var(--btn));
-    gap: 6px;
+    grid-template-rows: repeat(3, var(--pad-btn));
+    gap: 8px;
 }
 
-.pad button { min-height: 0; padding: 0 4px; }
+.pad button { min-height: 0; padding: 0 4px; font-size: 1.04em; }
 .pad .fwd { grid-column: 2; grid-row: 1; }
 .pad .left { grid-column: 1; grid-row: 2; }
 .pad .right { grid-column: 3; grid-row: 2; }
 .pad .rev { grid-column: 2; grid-row: 3; }
-.pad button, .flippers button { touch-action: none; user-select: none; }
+.pad button, [data-act] { touch-action: none; user-select: none; }
 
-.flippers {
-    display: grid;
-    gap: 6px;
-    padding-top: var(--gap);
-    border-top: 1px solid var(--line);
-}
-
-.flipper-row { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: center; color: var(--ash); }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 
 .speed {
     display: flex;
@@ -417,6 +409,8 @@ body[data-estop="on"] .estop-state { color: #ff9a92; }
     .container { height: auto; min-height: 0; }
     .top-bar { grid-template-columns: 1fr; justify-items: start; }
     .connect input { width: 100%; }
+    .theme-toggle { position: absolute; top: 14px; right: 16px; }
+    .container { position: relative; }
     .connect { justify-self: stretch; max-width: none; }
     .dashboard { grid-template-columns: 1fr; }
     .feed-card { order: -2; height: 60vw; min-height: 260px; }
@@ -424,24 +418,274 @@ body[data-estop="on"] .estop-state { color: #ff9a92; }
     .sensor-list li { padding: 10px 0; }
 }
 
-/* Two-way audio buttons on the camera view */
-.audio-controls { position: absolute; right: 22px; bottom: 22px; z-index: 2; display: flex; gap: 8px; }
-
-.audio-controls button {
-    height: 34px;
+/* ===== Theme toggle: sun / moon icon only, no background ===== */
+button.theme-toggle {
+    display: grid;
+    place-items: center;
+    width: var(--head);
     min-height: 0;
-    padding: 0 14px;
-    font-size: 0.9em;
-    background: rgba(8, 8, 10, 0.8);
-    border-radius: 20px;
-    touch-action: none;
-    user-select: none;
+    height: var(--head);
+    padding: 0;
+    background: none;
+    border: 0;
+    border-radius: 50%;
+    box-shadow: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.18s ease;
 }
 
-.audio-controls button.active,
-.audio-controls button[aria-pressed="true"] {
+button.theme-toggle:hover:not(:disabled) { border: 0; transform: scale(1.1); }
+button.theme-toggle:hover .t-moon { stroke: #ff8a1f; fill: rgba(255, 138, 31, 0.2); }
+button.theme-toggle:hover .t-sun { stroke: #ff8a1f; }
+button.theme-toggle:active:not(:disabled) { transform: scale(0.88); }
+button.theme-toggle:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+
+.theme-toggle svg { width: 20px; height: 20px; overflow: visible; fill: none; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+.theme-toggle .t-sun, .theme-toggle .t-moon {
+    transform-origin: 12px 12px;
+    transition: transform 0.55s cubic-bezier(0.65, 0, 0.35, 1), opacity 0.35s ease;
+}
+
+/* Dark theme (default): moon */
+.theme-toggle .t-moon { stroke: #d7dae0; fill: rgba(215, 218, 224, 0.14); opacity: 1; transform: none; }
+.theme-toggle .t-sun { stroke: #f2a24a; opacity: 0; transform: rotate(-90deg) scale(0.3); }
+
+/* ===== Circular reveal (View Transitions) ===== */
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 2; }
+
+/* The toggle gets its own layer above the page, so it stays live (and spins)
+   in both directions instead of being part of the frozen page snapshot */
+button.theme-toggle { view-transition-name: theme-toggle; }
+::view-transition-group(theme-toggle) { animation: none; z-index: 10; }
+::view-transition-old(theme-toggle) { display: none; }
+::view-transition-new(theme-toggle) { animation: none; }
+
+/* Switching to light: the new layer starts as an empty circle at the toggle,
+   so it never flashes full screen before the animation begins */
+html[data-vt="grow"]::view-transition-new(root) {
+    clip-path: circle(0px at var(--vt-x, 100%) var(--vt-y, 0));
+}
+
+/* Switching back to dark: the light layer shrinks into the toggle */
+html[data-vt="shrink"]::view-transition-old(root) { z-index: 2; }
+html[data-vt="shrink"]::view-transition-new(root) { z-index: 1; }
+
+/* =====================================================================
+   LIGHT THEME: champagne sand with copper glows and frosted glass panels.
+   Same contour-line artwork as the dark theme, recoloured. Every rule is
+   scoped to [data-theme="light"], so the dark theme above is untouched.
+   ===================================================================== */
+html[data-theme="light"] {
+    --orange: #f2680a;
+    --orange-soft: #b4400a;
+    --ink: #1f1612;
+    --ash: #6a5444;
+    --line: rgba(170, 84, 24, 0.18);
+    --danger: #d0322a;
+    --ok: #1c8f58;
+    --glass: rgba(255, 255, 255, 0.4);
+    --glass-field: rgba(255, 255, 255, 0.66);
+    --glass-edge: rgba(255, 255, 255, 0.9);
+    color-scheme: light;
+}
+
+html[data-theme="light"] body {
+    background-color: #fff6ec;
+    background-image:
+        radial-gradient(820px 480px at 100% 0%, #f8a991 0%, rgba(244, 185, 171, 0.62) 38%, rgba(255, 160, 80, 0) 78%),
+        radial-gradient(760px 600px at 0% 100%, rgba(253, 186, 164, 0.62), transparent 72%),
+        radial-gradient(640px 460px at 100% 100%, rgba(253, 207, 200, 0.5), transparent 72%),
+        radial-gradient(520px 560px at 0% 34%, rgba(249, 205, 189, 0.42), transparent 72%),
+        radial-gradient(640px 420px at 52% 52%, rgba(251, 239, 235, 0.26), transparent 72%),
+        url("bg-light.svg"),
+        linear-gradient(135deg, #e1d7d7 0%, #fff4e8 55%, #ffe6d0 100%);
+    background-size: auto, auto, auto, auto, auto, cover, auto;
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 0, center, 0 0;
+    background-attachment: fixed;
+}
+
+html[data-theme="light"] .card {
+    background:
+        linear-gradient(155deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.04) 50%),
+        var(--glass);
+    border: 1px solid var(--glass-edge);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.9),
+        0 1px 2px rgba(200, 90, 20, 0.12),
+        0 16px 40px rgba(224, 100, 20, 0.2);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+}
+
+html[data-theme="light"] .logo {
+    background: rgba(255, 255, 255, 0.55);
+    border-color: rgba(247, 143, 68, 0.6);
+}
+
+html[data-theme="light"] .brand h1 { color: #1a110c; }
+html[data-theme="light"] .subtitle { color: #6a5444; }
+
+html[data-theme="light"] .seg,
+html[data-theme="light"] .connect input,
+html[data-theme="light"] .status {
+    background: var(--glass-field);
+    border-color: var(--glass-edge);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(200, 90, 20, 0.12), 0 6px 16px rgba(224, 100, 20, 0.14);
+    backdrop-filter: blur(16px) saturate(150%);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+}
+
+html[data-theme="light"] .connect input { color: var(--ink); }
+html[data-theme="light"] .connect input::placeholder { color: #8a7261; }
+html[data-theme="light"] .status-text span:last-child { color: var(--ash); }
+
+html[data-theme="light"] .connect button {
     color: #1b0d03;
-    font-weight: 600;
-    background: var(--orange);
+    background: linear-gradient(180deg, #ff9a3c, #f2680a);
+    border: 0;
+    box-shadow: 0 6px 16px rgba(235, 95, 10, 0.4);
+}
+
+html[data-theme="light"] .connect button:hover:not(:disabled) { box-shadow: 0 8px 22px rgba(235, 95, 10, 0.55); }
+
+html[data-theme="light"] .status-dot.online { box-shadow: 0 0 8px rgba(28, 143, 88, 0.8); }
+
+html[data-theme="light"] .banner {
+    color: #d2beb2;
+    background: rgba(255, 246, 232, 0.78);
+    border-color: rgba(242, 104, 10, 0.65);
+    backdrop-filter: blur(14px);
+}
+
+html[data-theme="light"] body[data-estop="on"] .banner {
+    color: #9b1f18;
+    background: rgba(241, 177, 162, 0.82);
+    border-color: rgba(208, 50, 42, 0.65);
+}
+
+html[data-theme="light"] button {
+    color: var(--ink);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.46));
+    border-color: rgba(255, 255, 255, 0.85);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(200, 90, 20, 0.14), 0 4px 10px rgba(224, 100, 20, 0.12);
+}
+
+html[data-theme="light"] button:disabled { opacity: 0.72; }
+html[data-theme="light"] button:hover:not(:disabled) { border-color: rgba(242, 104, 10, 0.9); }
+
+html[data-theme="light"] button.active {
+    color: #1b0d03;
+    background: linear-gradient(180deg, #ff9a3c, #f2680a);
     border-color: transparent;
+    box-shadow: 0 6px 18px rgba(235, 95, 10, 0.45);
+}
+
+html[data-theme="light"] .seg button {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+html[data-theme="light"] .seg button[aria-pressed="true"] {
+    color: #1b0d03;
+    background: linear-gradient(180deg, #ff9a3c, #f2680a);
+    box-shadow: 0 3px 10px rgba(235, 95, 10, 0.4);
+}
+
+html[data-theme="light"] .estop-btn {
+    color: #fff;
+    background: linear-gradient(180deg, #f0453c, #c52a22);
+    border: 0;
+    box-shadow: 0 0 0 4px rgba(208, 50, 42, 0.16), 0 12px 26px rgba(170, 36, 28, 0.35);
+}
+
+html[data-theme="light"] .estop-btn:hover:not(:disabled) { background: linear-gradient(180deg, #ff5148, #d62f26); }
+html[data-theme="light"] body[data-estop="on"] .estop-state { color: #a3231b; }
+
+html[data-theme="light"] .icon { filter: brightness(0.7) saturate(1.4); }
+
+html[data-theme="light"] .gauge-track { stroke: rgba(200, 100, 30, 0.16); }
+html[data-theme="light"] .gauge-fill { filter: drop-shadow(0 0 4px rgba(242, 104, 10, 0.4)); }
+
+html[data-theme="light"] .sensor-list .value { color: #c2410c; }
+
+/* Camera: plain black, same as the dark theme */
+html[data-theme="light"] .cam-feed {
+    color: #ededee;
+    background: #050506;
+    border-color: rgba(0, 0, 0, 0.35);
+    box-shadow: 0 6px 18px rgba(200, 90, 20, 0.18);
+}
+
+html[data-theme="light"] .cam-placeholder { color: #8d9198; }
+
+html[data-theme="light"] .chip {
+    color: #ededee;
+    background: rgba(8, 8, 10, 0.8);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="light"] .chip.top { color: #ffa15c; }
+
+/* Speed slider: clear track, filled part in orange (--fill is set from script.js) */
+html[data-theme="light"] .speed input {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 6px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--orange) var(--fill, 50%), rgba(200, 100, 30, 0.24) var(--fill, 50%));
+}
+
+html[data-theme="light"] .speed input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    border: 3px solid var(--orange);
+    box-shadow: 0 2px 6px rgba(224, 100, 20, 0.35);
+}
+
+html[data-theme="light"] .speed input::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #fff;
+    border: 3px solid var(--orange);
+}
+
+html[data-theme="light"] .speed input:disabled { opacity: 0.6; }
+
+html[data-theme="light"] .message {
+    color: #781813;
+    background: rgba(248, 192, 179, 0.82);
+    border-color: rgba(208, 50, 42, 0.6);
+    box-shadow: 0 10px 28px rgba(224, 100, 20, 0.3);
+    backdrop-filter: blur(14px);
+}
+
+html[data-theme="light"] button.theme-toggle,
+html[data-theme="light"] button.theme-toggle:hover:not(:disabled) {
+    background: none;
+    border: 0;
+    box-shadow: none;
+}
+
+/* Toggle icon in the light theme: thin white sun on the orange corner; deep orange with a white halo on hover */
+html[data-theme="light"] .theme-toggle svg { filter: drop-shadow(0 1px 2px rgba(150, 50, 0, 0.45)); }
+html[data-theme="light"] .theme-toggle .t-sun { stroke: #fff; fill: rgba(255, 255, 255, 0.25); opacity: 1; transform: none; }
+html[data-theme="light"] .theme-toggle .t-moon { opacity: 0; transform: rotate(90deg) scale(0.3); }
+html[data-theme="light"] button.theme-toggle:hover .t-sun { stroke: #c2410c; fill: rgba(194, 65, 12, 0.18); }
+html[data-theme="light"] button.theme-toggle:hover svg { filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.95)); }
+
+@media (prefers-reduced-motion: reduce) {
+    .theme-toggle .t-sun, .theme-toggle .t-moon, button.theme-toggle { transition: none; }
 }
