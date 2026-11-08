@@ -689,3 +689,8 @@ html[data-theme="light"] button.theme-toggle:hover svg { filter: drop-shadow(0 0
 @media (prefers-reduced-motion: reduce) {
     .theme-toggle .t-sun, .theme-toggle .t-moon, button.theme-toggle { transition: none; }
 }
+
+.ptt { display: flex; gap: 12px; align-items: center; flex-wrap: wrap;  margin-top: 15px;}
+.ptt button {padding: 1px 20px; border-radius: 12px; cursor: pointer; touch-action: none; user-select: none; }
+.ptt button:disabled { opacity: 0.45; cursor: not-allowed; }
+.ptt button.active { outline: 3px solid orange; }

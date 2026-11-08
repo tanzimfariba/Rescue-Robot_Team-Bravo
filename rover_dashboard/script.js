@@ -79,7 +79,51 @@ function setMode(mode) { return callRover("POST", "/api/mode", { mode: mode }); 
 function sendDrive(command) { return callRover("POST", "/api/drive", command); }
 function engageEstop() { return callRover("POST", "/api/estop"); }
 function releaseEstop() { return callRover("POST", "/api/estop/reset"); }
-function streamUrl() { return "http://" + (camHost || roverHost) + "/api/camera/stream"; }
+
+// <---- ESP32-S3 camera: video on port 81, QR result on port 80 ---->
+const CAM_STREAM_PORT = 81;
+const QR_POLL_MS = 500;
+let qrTimer = null;
+let qrBusy = false;
+
+// Host name only. A port typed into the camera box is ignored.
+function camName() { return (camHost || roverHost).replace(/:\d+$/, ""); }
+
+function streamUrl() {
+    // Separate camera board: its stream is on port 81. No camera address: the rover serves it.
+    if (camHost) return "http://" + camName() + ":" + CAM_STREAM_PORT + "/api/camera/stream";
+    return "http://" + roverHost + "/api/camera/stream";
+}
+
+async function pollQr() {
+    if (!camHost || qrBusy) return;
+    qrBusy = true;
+    try {
+        const response = await fetch("http://" + camName() + "/api/qr", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(1500)
+        });
+        const data = await response.json();
+        // The last decoded code stays on screen until a new one is read
+        if (data.text) {
+            setText("qrValue", data.text);
+            setText("qrTime", formatTime(Date.now() - data.age_ms));
+        }
+        if (data.fps != null) setText("camFps", data.fps + " fps");
+        // Optional: the S3 can report a ping to the IP it decoded (ping_ms = -1 means no reply)
+        if (data.ping_ms != null) {
+            setText("pingValue", data.ping_ms >= 0 ? data.ping_ms + " ms" : "No reply");
+            setText("pingTime", formatTime(Date.now()));
+        }
+    } catch (error) { /* camera not reachable yet, try again on the next poll */ }
+    qrBusy = false;
+}
+
+function startQrPolling() {
+    clearInterval(qrTimer);
+    qrTimer = setInterval(pollQr, QR_POLL_MS);
+    pollQr();
+}
 
 // <---- Live socket (/ws) ---->
 function openSocket() {
@@ -349,6 +393,8 @@ function connect() {
     showMessage("");
     connectToRover(rover, cam);
     document.getElementById("camImage").src = streamUrl();
+    startQrPolling();
+    startAudio();
 }
 
 const camImage = document.getElementById("camImage");
@@ -426,6 +472,222 @@ function switchTheme() {
 
 themeToggle.addEventListener("click", switchTheme);
 paintTheme(currentTheme());
+
+// <---- Push-to-talk audio (2-way) ---->
+// Talk = hold. Listen = click to turn on / off. Listening pauses while you talk, so there is no echo.
+// Rover side: ws://<rover>/audio, binary frames = 16 kHz 16-bit mono PCM, text frames = {"ptt":"talk"|"listen","on":true|false}
+const AUDIO_RATE = 16000;
+const audioState = { ws: null, ctx: null, out: null, node: null, talking: false, listening: false, playAt: 0 };
+let audioRetry = null;
+let unmuteTimer = null;
+let talkHeld = false;
+
+function audioOpen() {
+    return audioState.ws && audioState.ws.readyState === WebSocket.OPEN;
+}
+
+function updatePtt() {
+    const open = audioOpen();
+    const talk = document.getElementById("talkBtn");
+    const listen = document.getElementById("listenBtn");
+    if (!talk || !listen) return;
+    talk.disabled = !open;
+    listen.disabled = !open;
+    talk.classList.toggle("active", audioState.talking);
+    listen.classList.toggle("active", audioState.listening);
+    listen.setAttribute("aria-pressed", String(audioState.listening));
+    listen.textContent = audioState.listening ? "Listening: on (L)" : "Listen: off (L)";
+    let label = "Audio: ready";
+    if (!open) label = "Audio: offline";
+    else if (audioState.talking) label = audioState.listening ? "Talking (listening paused)" : "Talking...";
+    else if (audioState.listening) label = "Listening...";
+    setText("pttState", label);
+}
+
+// Called from connect(). Keeps retrying until the rover's /audio socket answers.
+function startAudio() {
+    clearTimeout(audioRetry);
+    if (audioState.ws) {
+        const old = audioState.ws;
+        audioState.ws = null;
+        old.onclose = null;
+        old.close();
+    }
+    let ws;
+    try {
+        ws = new WebSocket("ws://" + roverHost + "/audio");
+    } catch (error) {
+        audioRetry = setTimeout(startAudio, 3000);
+        return;
+    }
+    ws.binaryType = "arraybuffer";
+    ws.onopen = updatePtt;
+    ws.onmessage = (event) => {
+        if (audioState.listening && !audioState.talking && event.data instanceof ArrayBuffer) playChunk(event.data);
+    };
+    ws.onclose = () => {
+        if (audioState.ws !== ws) return;
+        audioState.ws = null;
+        audioState.talking = false;
+        audioState.listening = false;
+        if (audioState.out) audioState.out.gain.value = 1;
+        updatePtt();
+        audioRetry = setTimeout(startAudio, 3000);
+    };
+    audioState.ws = ws;
+    updatePtt();
+}
+
+async function resumeAudio() {
+    if (!audioState.ctx) {
+        audioState.ctx = new AudioContext();
+        audioState.out = audioState.ctx.createGain();   // one volume control for everything we play
+        audioState.out.connect(audioState.ctx.destination);
+    }
+    if (audioState.ctx.state === "suspended") await audioState.ctx.resume();
+}
+
+// Silence the laptop speakers while talking. They come back 300 ms after you let go.
+function muteSpeakers(mute) {
+    clearTimeout(unmuteTimer);
+    if (!audioState.out) return;
+    if (mute) {
+        audioState.out.gain.value = 0;
+    } else {
+        unmuteTimer = setTimeout(() => {
+            audioState.out.gain.value = 1;
+            audioState.playAt = 0;
+        }, 300);
+    }
+}
+
+// Browser mic -> 16 kHz Int16 PCM
+function toPcm16(input, inRate) {
+    const ratio = inRate / AUDIO_RATE;
+    const outLength = Math.floor(input.length / ratio);
+    const out = new Int16Array(outLength);
+    for (let i = 0; i < outLength; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(Math.floor((i + 1) * ratio), input.length);
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += input[j];
+        const s = Math.max(-1, Math.min(1, sum / Math.max(end - start, 1)));
+        out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out.buffer;
+}
+
+async function prepareMic() {
+    await resumeAudio();
+    if (audioState.node) return;
+    const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
+    });
+    const source = audioState.ctx.createMediaStreamSource(stream);
+    const node = audioState.ctx.createScriptProcessor(2048, 1, 1);
+    node.onaudioprocess = (event) => {
+        // Nothing is sent unless the talk button is held
+        if (!audioState.talking || !audioOpen()) return;
+        audioState.ws.send(toPcm16(event.inputBuffer.getChannelData(0), audioState.ctx.sampleRate));
+    };
+    source.connect(node);
+    node.connect(audioState.ctx.destination);   // needed for the node to run; it outputs silence
+    audioState.node = node;
+}
+
+// Rover mic -> laptop speakers
+function playChunk(buffer) {
+    if (buffer.byteLength < 2 || !audioState.ctx || audioState.out.gain.value === 0) return;
+    const samples = new Int16Array(buffer, 0, buffer.byteLength >> 1);
+    const audio = audioState.ctx.createBuffer(1, samples.length, AUDIO_RATE);
+    const channel = audio.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+    const source = audioState.ctx.createBufferSource();
+    source.buffer = audio;
+    source.connect(audioState.out);
+    const now = audioState.ctx.currentTime;
+    if (audioState.playAt < now + 0.05) audioState.playAt = now + 0.1;   // small buffer against Wi-Fi jitter
+    source.start(audioState.playAt);
+    audioState.playAt += audio.duration;
+}
+
+function sendPtt(kind, on) {
+    if (audioOpen()) audioState.ws.send(JSON.stringify({ ptt: kind, on: on }));
+}
+
+// Talk: hold
+async function pressTalk() {
+    talkHeld = true;
+    if (!audioOpen() || audioState.talking) return;
+    try {
+        await prepareMic();
+    } catch (error) {
+        talkHeld = false;
+        showMessage("Microphone not available: " + error.message);
+        return;
+    }
+    if (!talkHeld || !audioOpen()) return;   // released while the mic was starting
+    audioState.talking = true;
+    muteSpeakers(true);
+    sendPtt("talk", true);
+    updatePtt();
+}
+
+function releaseTalk() {
+    talkHeld = false;
+    if (!audioState.talking) return;
+    audioState.talking = false;
+    sendPtt("talk", false);
+    muteSpeakers(false);
+    updatePtt();
+}
+
+// Listen: click to switch on, click again to switch off
+async function toggleListen() {
+    if (!audioOpen()) return;
+    if (audioState.listening) {
+        audioState.listening = false;
+        sendPtt("listen", false);
+        updatePtt();
+        return;
+    }
+    try {
+        await resumeAudio();
+    } catch (error) {
+        showMessage("Audio output not available: " + error.message);
+        return;
+    }
+    if (!audioOpen()) return;
+    audioState.listening = true;
+    audioState.playAt = 0;
+    sendPtt("listen", true);
+    updatePtt();
+}
+
+// The buttons are optional: if index.html does not have them yet, the rest of the dashboard still works
+const talkButton = document.getElementById("talkBtn");
+const listenButton = document.getElementById("listenBtn");
+if (talkButton && listenButton) {
+    talkButton.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        pressTalk();
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((type) => talkButton.addEventListener(type, releaseTalk));
+    listenButton.addEventListener("click", toggleListen);
+}
+
+document.addEventListener("keydown", (event) => {
+    if (event.repeat || (event.target.tagName === "INPUT" && event.target.type !== "range")) return;
+    const key = event.key.toLowerCase();
+    if (key === "t") pressTalk();
+    else if (key === "l") toggleListen();
+});
+
+document.addEventListener("keyup", (event) => {
+    if (event.key.toLowerCase() === "t") releaseTalk();
+});
+
+window.addEventListener("blur", releaseTalk);
 
 // <---- Start ---->
 setInterval(updateClock, 1000);
