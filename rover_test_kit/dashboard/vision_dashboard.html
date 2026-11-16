@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rover vision test dashboard</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #12151a; color: #e4e7ec; margin: 0; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 0 0 10px; color: #9aa4b2; font-weight: 600; }
+  section { background: #1b2028; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  input[type=text] { background: #12151a; color: inherit; border: 1px solid #343c49; border-radius: 6px; padding: 6px 8px; width: 150px; }
+  button { background: #2f6fed; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
+  .pill { padding: 3px 10px; border-radius: 99px; background: #444c5a; font-size: 12px; }
+  .pill.ok { background: #1f9d55; }
+  .view { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; border-radius: 6px; overflow: hidden; }
+  .view img, .view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .view img { image-rendering: pixelated; }
+  #big { font-size: 26px; font-weight: 700; margin: 4px 0 10px; letter-spacing: 1px; }
+  pre { margin: 0 0 12px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
+  .sl { display: grid; grid-template-columns: 150px 1fr 48px; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 6px; color: #b5bdc9; }
+  .sl span:last-child { text-align: right; color: #e4e7ec; }
+  label.chk { font-size: 13px; color: #b5bdc9; margin-right: 14px; }
+  small { color: #9aa4b2; display: block; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Rover vision test dashboard</h1>
+
+<section>
+  <div class="row">
+    S3 IP <input type="text" id="ip" placeholder="192.168.x.x">
+    <button id="conn">Connect</button>
+    <span class="pill" id="state">offline</span>
+  </div>
+</section>
+
+<section>
+  <h2>Colour and shape (color_shape_test)</h2>
+  <div class="grid">
+    <div>
+      <div class="view"><img id="cam" alt="camera stream"><canvas id="ov"></canvas></div>
+      <div style="margin-top:8px">
+        <label class="chk"><input type="checkbox" id="showBox" checked> Box + centroid</label>
+        <label class="chk"><input type="checkbox" id="showMask"> Pixel mask</label>
+        <label class="chk"><input type="checkbox" id="bgr"> BGR order</label>
+      </div>
+      <small>Hold a red card in the middle of the view. Centre RGB below should show a high R. If it shows a high B, change BGR order.</small>
+    </div>
+    <div>
+      <div id="big">no data</div>
+      <pre id="read">not connected</pre>
+      <div id="sliders"></div>
+    </div>
+  </div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+const COL = { red: '#ff4545', green: '#33d17a', blue: '#4d8dff', yellow: '#f5d90a', none: '#8a93a0' };
+const CLS = [null, [255, 69, 69], [51, 209, 122], [77, 141, 255], [245, 217, 10]];
+const SLIDERS = [
+  { k: 'sat',    label: 'Saturation min %',      min: 0,   max: 100,  step: 1 },
+  { k: 'val',    label: 'Brightness min',        min: 0,   max: 255,  step: 1 },
+  { k: 'minpix', label: 'Min pixels (of 4800)',  min: 1,   max: 1000, step: 1 },
+  { k: 'rect',   label: 'Rectangle fill above',  min: 0.5, max: 1,    step: 0.01 },
+  { k: 'circ',   label: 'Circle fill above',     min: 0.2, max: 1,    step: 0.01 },
+  { k: 'sqtol',  label: 'Square aspect tol',     min: 0,   max: 0.5,  step: 0.01 },
+];
+let ws = null, R = null, maskReady = false, stableKey = '', stableN = 0, resultAt = null;
+const off = document.createElement('canvas');
+off.width = 80; off.height = 60;
+
+try { $('ip').value = localStorage.getItem('s3ip') || ''; } catch (e) {}
+
+// ---- sliders ----
+for (const s of SLIDERS) {
+  const row = document.createElement('div');
+  row.className = 'sl';
+  row.innerHTML = '<span>' + s.label + '</span><input type="range" id="s_' + s.k + '" min="' + s.min +
+    '" max="' + s.max + '" step="' + s.step + '"><span id="v_' + s.k + '">-</span>';
+  $('sliders').appendChild(row);
+  $('s_' + s.k).oninput = e => { $('v_' + s.k).textContent = e.target.value; send(s.k + ' ' + e.target.value); };
+}
+$('bgr').onchange = e => send('bgr ' + (e.target.checked ? 1 : 0));
+$('showMask').onchange = e => { send('mask ' + (e.target.checked ? 1 : 0)); draw(); };
+$('showBox').onchange = draw;
+
+function send(t) { if (ws && ws.readyState === 1) ws.send(t); }
+
+function syncParams(d) {
+  for (const s of SLIDERS) {
+    if (d[s.k] === undefined || document.activeElement === $('s_' + s.k)) continue;
+    $('s_' + s.k).value = d[s.k];
+    $('v_' + s.k).textContent = d[s.k];
+  }
+  $('bgr').checked = !!d.bgr;
+  $('showMask').checked = !!d.mask;
+}
+
+// ---- connection ----
+$('conn').onclick = () => {
+  if (ws) { ws.close(); return; }
+  const ip = $('ip').value.trim();
+  if (!ip) return;
+  try { localStorage.setItem('s3ip', ip); } catch (e) {}
+  ws = new WebSocket('ws://' + ip + ':82/');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => {
+    $('state').textContent = 'connected'; $('state').className = 'pill ok';
+    $('conn').textContent = 'Disconnect';
+    $('cam').src = 'http://' + ip + '/stream';
+  };
+  ws.onclose = () => {
+    ws = null; R = null; maskReady = false;
+    $('state').textContent = 'offline'; $('state').className = 'pill';
+    $('conn').textContent = 'Connect';
+    $('cam').src = BLANK;                       // closes the stream connection
+    $('big').textContent = 'no data'; $('big').style.color = '';
+    draw();
+  };
+  ws.onmessage = e => {
+    if (typeof e.data !== 'string') { onMask(new Uint8Array(e.data)); return; }
+    let d;
+    try { d = JSON.parse(e.data); } catch (x) { return; }
+    if (d.t === 'params') syncParams(d);
+    else if (d.t === 'cs') onResult(d);
+  };
+};
+
+// ---- results ----
+function onMask(u8) {
+  if (u8.length !== 4800) return;
+  const ctx = off.getContext('2d'), id = ctx.createImageData(80, 60);
+  for (let i = 0; i < 4800; i++) {
+    const c = CLS[u8[i]];
+    if (c) { id.data[i * 4] = c[0]; id.data[i * 4 + 1] = c[1]; id.data[i * 4 + 2] = c[2]; id.data[i * 4 + 3] = 140; }
+  }
+  ctx.putImageData(id, 0, 0);
+  maskReady = true;
+  draw();
+}
+
+function onResult(d) {
+  R = d;
+  const key = d.colour + '/' + d.shape;
+  stableN = key === stableKey ? stableN + 1 : 1;
+  stableKey = key;
+  resultAt = new Date();
+  $('big').textContent = d.colour === 'none' ? 'no target' : d.colour.toUpperCase() + ' ' + d.shape.toUpperCase();
+  $('big').style.color = COL[d.colour];
+  $('read').textContent =
+    'pixels      ' + d.pixels + '   (min ' + $('s_minpix').value + ' of 4800)\n' +
+    'fill        ' + d.fill.toFixed(2) + '    aspect ' + d.aspect.toFixed(2) + '\n' +
+    'box         ' + d.box[0] + ',' + d.box[1] + '  ' + d.box[2] + 'x' + d.box[3] + '  (80x60 sample)\n' +
+    'centroid    ' + d.centroid[0].toFixed(1) + ', ' + d.centroid[1].toFixed(1) + '\n' +
+    'time/frame  decode ' + d.decMs.toFixed(1) + ' ms + classify ' + d.clsMs.toFixed(1) + ' ms\n' +
+    'FPS         ' + d.fps.toFixed(1) + '\n' +
+    'centre RGB  ' + d.centre.join(', ') + '\n' +
+    'counts      R ' + d.counts[0] + '  G ' + d.counts[1] + '  B ' + d.counts[2] + '  Y ' + d.counts[3] + '\n' +
+    'stable      ' + stableN + ' frames\n' +
+    'updated     ' + resultAt.toLocaleTimeString([], { hour12: false });
+  draw();
+}
+
+// ---- overlay: drawn here, so the S3 does no extra work ----
+function draw() {
+  const cv = $('ov'), w = cv.clientWidth;
+  if (!w) return;
+  if (cv.width !== w) { cv.width = w; cv.height = Math.round(w * 3 / 4); }
+  const g = cv.getContext('2d'), k = w / 320;
+  g.clearRect(0, 0, cv.width, cv.height);
+  if ($('showMask').checked && maskReady) {
+    g.imageSmoothingEnabled = false;
+    g.drawImage(off, 0, 0, cv.width, cv.height);
+  }
+  if (!$('showBox').checked || !R || R.colour === 'none') return;
+  const [bx, by, bw, bh] = R.box, [cx, cy] = R.centroid, c = COL[R.colour];
+  g.lineWidth = 2; g.strokeStyle = c;
+  g.strokeRect(bx * 4 * k, by * 4 * k, bw * 4 * k, bh * 4 * k);
+  const px = (cx + 0.5) * 4 * k, py = (cy + 0.5) * 4 * k;
+  g.strokeStyle = '#fff';
+  g.beginPath(); g.moveTo(px - 8, py); g.lineTo(px + 8, py); g.moveTo(px, py - 8); g.lineTo(px, py + 8); g.stroke();
+  g.fillStyle = c; g.font = '12px system-ui';
+  g.fillText(R.colour + ' ' + R.shape, bx * 4 * k, Math.max(12, by * 4 * k - 4));
+}
+window.addEventListener('resize', draw);
+</script>
+</body>
+</html>
