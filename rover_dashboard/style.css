@@ -30,7 +30,7 @@ body {
     background-image:
         radial-gradient(900px 520px at 90% -8%, rgba(255, 122, 26, 0.11), transparent 60%),
         radial-gradient(800px 500px at 0% 105%, rgba(255, 122, 26, 0.06), transparent 60%),
-        url("bg.svg");
+        url("../assets/bg.svg");
     background-size: auto, auto, cover;
     background-position: center;
     background-repeat: no-repeat;
@@ -40,8 +40,9 @@ body {
     display: flex;
     flex-direction: column;
     gap: var(--gap);
-    height: 100%;
-    min-height: 600px;
+    height: auto;                           /* the page grows (and scrolls) instead of squeezing the camera */
+    min-height: 100vh;
+    min-height: 100dvh;
     max-width: 1700px;
     margin: 0 auto;
     padding: var(--gap) 20px 20px;
@@ -264,6 +265,10 @@ body[data-estop="on"] .estop-state { color: #ff9a92; }
 .pad .left { grid-column: 1; grid-row: 2; }
 .pad .right { grid-column: 3; grid-row: 2; }
 .pad .rev { grid-column: 2; grid-row: 3; }
+.pad .turn-l { grid-column: 1; grid-row: 1; }
+.pad .turn-r { grid-column: 3; grid-row: 1; }
+.pad .stop { grid-column: 2; grid-row: 2; color: #ff9a92; border-color: rgba(229, 55, 46, 0.45); }
+.pad button { line-height: 1.15; font-size: 0.92em; white-space: nowrap; }
 .pad button, [data-act] { touch-action: none; user-select: none; }
 
 
@@ -281,12 +286,20 @@ body[data-estop="on"] .estop-state { color: #ff9a92; }
 .speed output { width: 3em; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
 
 /* Camera */
-.feed-card { height: 100%; }
+.feed-card {
+    height: auto;
+    /* A live picture inside a blurred (backdrop-filter) layer can flicker as thin lines: no blur here. */
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+html[data-theme="light"] .feed-card { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.feed-card .card-top { display: flex; align-items: center; gap: 8px; }
+.relearn { margin-left: auto; padding: 4px 10px; font-size: 0.82em; background: transparent; color: inherit; border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 8px; cursor: pointer; }
 
 .cam-feed {
     position: relative;
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 auto;
+    min-height: clamp(300px, 52vh, 620px);  /* never smaller than this, however much is added around it */
     overflow: hidden;
     background: #050506;
     border: 1px solid var(--line);
@@ -386,6 +399,17 @@ body[data-estop="on"] .estop-state { color: #ff9a92; }
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
 }
+
+/* Distance colouring: clear = accent colour, near = amber, danger = red */
+.sensor-list .value[data-level="near"] { color: #ffc24d; }
+.sensor-list .value[data-level="danger"] { color: #ff6b61; font-weight: 700; }
+html[data-theme="light"] .sensor-list .value[data-level="near"] { color: #b45309; }
+html[data-theme="light"] .sensor-list .value[data-level="danger"] { color: #c0261d; }
+
+/* Motor power relay */
+.relay-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+.relay-btn { min-height: 44px; font-weight: 600; }
+.relay-state { color: var(--ash); font-size: 0.86em; }
 
 /* Messages appear at the bottom of the screen */
 .message {
@@ -505,7 +529,7 @@ html[data-theme="light"] body {
         radial-gradient(640px 460px at 100% 100%, rgba(253, 207, 200, 0.5), transparent 72%),
         radial-gradient(520px 560px at 0% 34%, rgba(249, 205, 189, 0.42), transparent 72%),
         radial-gradient(640px 420px at 52% 52%, rgba(251, 239, 235, 0.26), transparent 72%),
-        url("bg-light.svg"),
+        url("../assets/bg-light.svg"),
         linear-gradient(135deg, #e1d7d7 0%, #fff4e8 55%, #ffe6d0 100%);
     background-size: auto, auto, auto, auto, auto, cover, auto;
     background-position: 0 0, 0 0, 0 0, 0 0, 0 0, center, 0 0;
@@ -690,7 +714,126 @@ html[data-theme="light"] button.theme-toggle:hover svg { filter: drop-shadow(0 0
     .theme-toggle .t-sun, .theme-toggle .t-moon, button.theme-toggle { transition: none; }
 }
 
-.ptt { display: flex; gap: 12px; align-items: center; flex-wrap: wrap;  margin-top: 15px;}
-.ptt button {padding: 1px 20px; border-radius: 12px; cursor: pointer; touch-action: none; user-select: none; }
-.ptt button:disabled { opacity: 0.45; cursor: not-allowed; }
-.ptt button.active { outline: 3px solid orange; }
+/* Two-way audio */
+.ptt { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: var(--gap); }
+.ptt button { padding: 0 18px; touch-action: none; user-select: none; }
+
+.ptt-state {
+    margin-left: auto;
+    padding: 4px 12px;
+    font-size: 0.9em;
+    color: var(--ash);
+    background: rgba(8, 8, 10, 0.55);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+}
+
+.ptt-state[data-state="talking"], .ptt-state[data-state="listening"] { color: var(--orange-soft); border-color: rgba(255, 122, 26, 0.6); }
+.ptt-state[data-state="ready"] { color: var(--ok); }
+.ptt-state[data-state="warn"] { color: #ff9a92; border-color: rgba(229, 55, 46, 0.55); }
+
+.audio-panel {
+    display: grid;
+    grid-template-columns: 1fr 1.5fr;
+    gap: 14px;
+    align-items: center;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+}
+
+.meters { display: grid; gap: 6px; }
+.meter { display: grid; grid-template-columns: 5.6em 1fr; align-items: center; gap: 8px; font-size: 0.86em; color: var(--ash); }
+.bar { height: 7px; overflow: hidden; background: rgba(255, 255, 255, 0.09); border-radius: 6px; }
+.bar i { display: block; height: 100%; transform: scaleX(0); transform-origin: left; background: linear-gradient(90deg, var(--ok), var(--orange)); border-radius: 6px; will-change: transform; }
+
+.a-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.a-stats dt { font-size: 0.78em; color: var(--ash); }
+.a-stats dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.a-stats dd[data-level="good"] { color: var(--ok); }
+.a-stats dd[data-level="warn"] { color: var(--orange); }
+.a-stats dd[data-level="bad"] { color: var(--danger); }
+
+html[data-theme="light"] .ptt-state { background: rgba(255, 255, 255, 0.6); border-color: rgba(255, 255, 255, 0.9); }
+html[data-theme="light"] .ptt-state[data-state="talking"], html[data-theme="light"] .ptt-state[data-state="listening"] { color: var(--orange-soft); border-color: rgba(242, 104, 10, 0.6); }
+html[data-theme="light"] .ptt-state[data-state="warn"] { color: var(--danger); }
+html[data-theme="light"] .bar { background: rgba(170, 84, 24, 0.14); }
+
+@media (max-width: 900px) {
+    .audio-panel { grid-template-columns: 1fr; }
+}
+
+/* Drive pad: Stop button in the light theme */
+html[data-theme="light"] .pad .stop { color: #a3231b; border-color: rgba(214, 47, 38, 0.55); }
+
+/* Object tracking: the box is drawn on this canvas, exactly over the camera picture */
+.track-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.hazmat-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+
+/* ===== One screen, no scrolling (laptop / desktop) =====
+   Everything is sized from the window height: the camera takes the space that is left,
+   the sensor rows share the height of their card. Narrow windows keep the stacked layout above. */
+@media (min-width: 1001px) {
+    html, body { height: 100%; overflow: hidden; }
+
+    .container {
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        padding-bottom: var(--gap);
+        overflow: hidden;
+    }
+
+    .dashboard { grid-template-rows: minmax(0, 1fr); }
+    .column { min-height: 0; overflow: hidden; }
+
+    /* Camera card: picture shrinks to fit, controls under it keep their size */
+    .feed-card { min-height: 0; height: 100%; }
+    .cam-feed { flex: 1 1 0; min-height: 0; }
+    .ptt { flex: none; margin-top: clamp(6px, 1.2vh, 14px); }
+    .audio-panel { flex: none; margin-top: clamp(4px, 1vh, 10px); padding-top: clamp(4px, 1vh, 10px); }
+
+    /* Left column: status card keeps its size, sensor rows share the rest */
+    .sensors-card { flex: 1 1 0; }
+    .sensor-list { grid-auto-rows: minmax(0, 1fr); }
+    .sensor-list li { min-height: 0; overflow: hidden; gap: 10px; line-height: 1.25; grid-template-columns: 18px minmax(0, 1fr) auto; }
+    .sensor-list li > div { min-width: 0; }
+    .sensor-list .name, .sensor-list .time { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sensor-list .time { font-size: 0.78em; }
+    /* Long values (e.g. motion status) use at most two compact lines; hover shows the detail */
+    .sensor-list .value {
+        max-width: 130px;
+        font-size: 0.95em;
+        line-height: 1.12;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        overflow: hidden;
+    }
+    .facts { gap: clamp(4px, 1vh, 10px); }
+
+    /* Right column: drive card shrinks first */
+    .drive-card { flex: 1 1 0; min-height: 0; }
+    .drive-body { min-height: 0; gap: clamp(6px, 1.2vh, 14px); }
+    /* Drive pad: wants 3 x --pad-btn, may shrink down to 3 x 28 px when the window is short */
+    .pad {
+        flex: 0 1 calc(3 * var(--pad-btn) + 16px);
+        min-height: calc(3 * 28px + 16px);
+        grid-template-rows: repeat(3, minmax(0, 1fr));
+    }
+    .speed { padding-top: clamp(6px, 1.2vh, 14px); }
+    .hint { line-height: 1.3; }
+}
+
+/* Short windows (e.g. 1366 x 768 with browser bars): tighten a little more */
+@media (min-width: 1001px) and (max-height: 760px) {
+    :root { --gap: 8px; --pad-btn: 40px; }
+    .card { padding: 8px 14px 10px; border-radius: 16px; }
+    .card-top { margin-bottom: 4px; }
+    .estop-btn { min-height: 40px; font-size: 1.25em; }
+    .estop-state { margin-top: 4px; }
+    .relay-btn { min-height: 36px; }
+    .hint { font-size: 0.78em; line-height: 1.25; }
+    .a-stats dt { font-size: 0.72em; }
+}

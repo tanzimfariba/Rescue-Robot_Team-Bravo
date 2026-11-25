@@ -11,10 +11,10 @@
     <div class="container">
       <header class="top-bar">
         <div class="brand">
-          <span class="logo"><img src="rover-logo.svg" alt="" /></span>
+          <span class="logo"><img src="../assets/rover-logo.svg" alt="" /></span>
           <div>
             <h1>Rover Dashboard</h1>
-            <p class="subtitle">Operator station</p>
+            <p class="subtitle">Operator Station</p>
           </div>
         </div>
 
@@ -25,7 +25,7 @@
 
         <form id="connectForm" class="connect" autocomplete="off">
           <input id="roverHost" value="rover.local" placeholder="Rover address" aria-label="Rover address" spellcheck="false" />
-          <input id="camHost" placeholder="Camera address (optional)" aria-label="Camera address" spellcheck="false" />
+          <input id="camHost" value="rovercam.local" placeholder="Camera address" aria-label="Camera address" spellcheck="false" />
           <button type="submit" class="small">Connect</button>
         </form>
 
@@ -54,7 +54,7 @@
         <aside class="column info">
           <div class="card">
             <div class="card-top">
-              <img src="battery.svg" alt="" class="icon" />
+              <img src="../assets/battery.svg" alt="" class="icon" />
               <span>Rover status</span>
             </div>
             <div class="status-body">
@@ -70,6 +70,7 @@
               <dl class="facts">
                 <div><dt>Mode</dt><dd id="modeValue">--</dd></div>
                 <div><dt>Last mode change</dt><dd id="modeChanged">--</dd></div>
+                <div><dt>Drive</dt><dd id="driveValue">--</dd></div>
               </dl>
             </div>
           </div>
@@ -77,56 +78,85 @@
           <div class="card sensors-card">
             <div class="card-top"><span>Sensors</span></div>
             <ul class="sensor-list">
-              <li><img src="audio.svg" alt="" class="icon" /><div><span class="name">Audio status</span><span class="time" id="audioTime">--</span></div><span class="value" id="audioValue">--</span></li>
-              <li><img src="qr.svg" alt="" class="icon" /><div><span class="name">QR decoded text</span><span class="time" id="qrTime">--</span></div><span class="value" id="qrValue">--</span></li>
-              <li><img src="ping.svg" alt="" class="icon" /><div><span class="name">Ping result</span><span class="time" id="pingTime">--</span></div><span class="value" id="pingValue">--</span></li>
-              <li><img src="sonar.svg" alt="" class="icon" /><div><span class="name">Sonar distance</span><span class="time" id="sonarTime">--</span></div><span class="value" id="sonarValue">--</span></li>
-              <li><img src="shape.svg" alt="" class="icon" /><div><span class="name">Colour and shape</span><span class="time" id="shapeTime">--</span></div><span class="value" id="shapeValue">--</span></li>
-              <li><img src="motion.svg" alt="" class="icon" /><div><span class="name">Motion tracking</span><span class="time" id="motionTime">--</span></div><span class="value" id="motionValue">--</span></li>
+              <li><img src="../assets/audio.svg" alt="" class="icon" /><div><span class="name">Audio status</span><span class="time" id="audioTime">--</span></div><span class="value" id="audioValue">--</span></li>
+              <li><img src="../assets/qr.svg" alt="" class="icon" /><div><span class="name">QR decoded text</span><span class="time" id="qrTime">--</span></div><span class="value" id="qrValue">--</span></li>
+              <li><img src="../assets/ping.svg" alt="" class="icon" /><div><span class="name">Ping result</span><span class="time" id="pingTime">--</span></div><span class="value" id="pingValue">--</span></li>
+              <li><img src="../assets/sonar.svg" alt="" class="icon" /><div><span class="name">Front sonar</span><span class="time" id="sonarFrontTime">--</span></div><span class="value" id="sonarFrontValue">--</span></li>
+              <li><img src="../assets/sonar.svg" alt="" class="icon" /><div><span class="name">Left sonar</span><span class="time" id="sonarLeftTime">--</span></div><span class="value" id="sonarLeftValue">--</span></li>
+              <li><img src="../assets/sonar.svg" alt="" class="icon" /><div><span class="name">Right sonar</span><span class="time" id="sonarRightTime">--</span></div><span class="value" id="sonarRightValue">--</span></li>
+              <li><img src="../assets/hazmat.svg" alt="" class="icon" /><div><span class="name">Hazmat sign</span><span class="time" id="hazmatTime">--</span></div><span class="value" id="hazmatValue">--</span></li>
+              <li><img src="../assets/motion.svg" alt="" class="icon" /><div><span class="name">Motion tracking</span><span class="time" id="motionTime">--</span></div><span class="value" id="motionValue">--</span></li>
+              <li><img src="../assets/proximity.svg" alt="" class="icon" /><div><span class="name">Proximity</span><span class="time" id="proximityTime">--</span></div><span class="value" id="proximityValue">--</span></li>
             </ul>
           </div>
         </aside>
 
         <div class="card feed-card">
           <div class="card-top">
-            <img src="camera.svg" alt="" class="icon" />
+            <img src="../assets/camera.svg" alt="" class="icon" />
             <span>Camera</span>
+            <button type="button" id="trkRelearn" class="relearn" title="Forget the learned background and learn it again">Relearn background</button>
           </div>
           <div class="cam-feed">
             <img id="camImage" alt="Live rover camera" />
+            <canvas id="trackOverlay" class="track-overlay" aria-hidden="true"></canvas>
+            <canvas id="hazmatOverlay" class="hazmat-overlay" aria-hidden="true"></canvas>
             <p id="camPlaceholder" class="cam-placeholder">No video signal</p>
             <span id="camMode" class="chip top">--</span>
             <span id="camFps" class="chip">-- fps</span>
           </div>
           <div class="ptt">
-  <button type="button" id="talkBtn" disabled>Hold to talk (T)</button>
-  <button type="button" id="listenBtn" aria-pressed="false" disabled>Listen: off (L)</button>
-  <span id="pttState">Audio: offline</span>
-</div>
+            <button type="button" id="talkBtn" disabled>Hold to talk (T)</button>
+            <button type="button" id="listenBtn" aria-pressed="false" disabled>Listen: off (L)</button>
+            <span id="pttState" class="ptt-state" data-state="offline">Audio: offline</span>
+          </div>
+          <div class="audio-panel" id="audioPanel">
+            <div class="meters">
+              <div class="meter"><span>You → rover</span><div class="bar"><i id="txBar"></i></div></div>
+              <div class="meter"><span>Rover mic</span><div class="bar"><i id="rxBar"></i></div></div>
+            </div>
+            <dl class="a-stats">
+              <div><dt>Link</dt><dd id="aRtt">--</dd></div>
+              <div><dt>Talk delay</dt><dd id="aTalk">--</dd></div>
+              <div><dt>Listen delay</dt><dd id="aListen">--</dd></div>
+              <div><dt>Glitches</dt><dd id="aGlitch">--</dd></div>
+            </dl>
+          </div>
         </div>
 
         <aside class="column controls">
           <div class="card">
             <div class="card-top"><span>Emergency stop</span></div>
-            <button id="estopBtn" class="estop-btn" type="button">E-stop</button>
+            <button id="estopBtn" class="estop-btn" type="button" title="Stops all actuators (Esc or X)">E-stop</button>
             <p class="estop-state" id="estopState">Released</p>
             <button id="resetBtn" type="button" hidden>Release E-stop</button>
+          </div>
+
+          <div class="card relay-card">
+            <div class="card-top"><span>Motor power</span></div>
+            <div class="relay-row">
+              <button type="button" id="relayBtn" class="relay-btn" aria-pressed="false" disabled>Power: --</button>
+              <span class="relay-state" id="relayState">--</span>
+            </div>
           </div>
 
           <div class="card drive-card">
             <div class="card-top"><span>Drive</span></div>
             <div class="drive-body">
               <div class="pad">
-                <button type="button" class="fwd" data-act="fwd">Forward</button>
-                <button type="button" class="left" data-act="left">Left</button>
-                <button type="button" class="right" data-act="right">Right</button>
-                <button type="button" class="rev" data-act="rev">Reverse</button>
+                <button type="button" class="turn-l" data-act="turnleft" title="Turn left, left track stopped (Q)">Turn Left</button>
+                <button type="button" class="fwd" data-act="fwd" title="Forward (W)">Forward</button>
+                <button type="button" class="turn-r" data-act="turnright" title="Turn right, right track stopped (E)">Turn Right</button>
+                <button type="button" class="left" data-act="left" title="Rotate left on the spot (A)">Rotate Left</button>
+                <button type="button" class="stop" id="stopBtn" title="Stop both tracks (Space)">Stop</button>
+                <button type="button" class="right" data-act="right" title="Rotate right on the spot (D)">Rotate Right</button>
+                <button type="button" class="rev" data-act="rev" title="Reverse (S)">Reverse</button>
               </div>
               <label class="speed">Speed
                 <input id="speedInput" type="range" min="20" max="100" value="60" />
                 <output id="speedValue">60%</output>
               </label>
-              <p class="hint">Keys: W A S D or the arrow keys to drive.</p>
+              <p class="hint">Keys: W / S forward / reverse, A / D rotate, Q / E turn, Space stop, 1-9 speed, Esc = E-stop. Arrow keys also drive.</p>
             </div>
           </div>
         </aside>
@@ -134,6 +164,7 @@
     </div>
 
     <p class="message" id="message" role="status"></p>
+    <script src="jsQR.min.js"></script>
     <script src="script.js"></script>
   </body>
 </html>
